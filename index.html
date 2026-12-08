@@ -1409,10 +1409,13 @@ function rollD20(label,bonus,opts={}){
  const w=wmRoll(ch,kinds);
  const base=opts.adv??rollMode();const A=base>0||w.adv>0,D=base<0||w.dis>0;const adv=A&&D?0:A?1:D?-1:0;
  const flat=(w.invert?-bonus:bonus)+w.flat;
- const notes=[opts.note,...w.notes,A&&D?'Advantage and disadvantage cancel out.':''].filter(Boolean).join(' ');
+ const pn=ch?powList(ch).filter(p=>p.rnote).map(p=>{const x=p.rnote(ch,kinds);return x?`<b>${esc(p.name)}:</b> ${esc(x)}.`:''}).filter(Boolean):[];
+ const notes=[opts.note,...w.notes,...pn,A&&D?'Advantage and disadvantage cancel out.':''].filter(Boolean).join(' ');
  const again=extra=>rollD20(label,bonus,{...opts,...extra,kinds,noVs:1});
  const acts=r=>[...(opts.actions?opts.actions(r):[]),...(ch?powPosts(ch,kinds,r,again):[]),...w.passFx.map(e=>({label:`Use ${e.n}: count it as a success`,fn:()=>{e.uses=Math.max(0,e.uses-1);if(e.uses<=0)endFx(cur(),e,'used');save();toast(`${e.n}: that roll succeeds.`)}}))];
- return roll({label,kind:'d20',flat,adv,floor:opts.floor,critOn:opts.critOn,note:notes,actions:acts,extra:w.dice,force:w.force}).then(r=>{if(r&&ch)wmAfterRoll(ch,w);return r});
+ let floor=opts.floor||0;if(ch){for(const t of fxToks(ch)){const m=/^floor\.([\w.]+)=(\d+)$/.exec(t);if(m&&kinds.includes(m[1]))floor=Math.max(floor,+m[2])}spfxOnce(ch,kinds)}
+ if(ch){ch.on=ch.on||{};for(const p of powList(ch))if(p.kind==='tog'&&p.once&&ch.on[p.id]&&p.once.some(k=>kinds.includes(k))){delete ch.on[p.id];setTimeout(()=>toast(`${p.name} used: switched off.`),50)}}
+ return roll({label,kind:'d20',flat,adv,floor,critOn:opts.critOn,note:notes,actions:acts,extra:w.dice,force:w.force}).then(r=>{if(r&&ch)wmAfterRoll(ch,w);return r});
 }
 function rollExpr(label,expr,opts={}){const p=parseDice(expr);if(opts.crit)p.groups=p.groups.map(g=>({n:g.n*2,s:g.s}));if(opts.critAdd)p.groups.push(...parseDice(opts.critAdd).groups);const mxh=opts.heal&&hasTok(cur(),'maxheal');return roll({label:label+(opts.crit?' (critical)':''),kind:'sum',groups:p.groups,flat:p.flat,min:opts.min,rr:opts.rr,one2:opts.one2,note:[opts.note,mxh?`<b>${esc(mxh.n)}:</b> healing rolls the maximum.`:''].filter(Boolean).join(' '),crit:opts.crit,actions:opts.actions,max:!!mxh})}
 
@@ -1451,7 +1454,7 @@ function derive(ch){
  if((ch.conds||[]).some(c=>CONDFX[c]&&CONDFX[c].spd0&&!condImmune(ch,c)))speed=0;else if(ch.wmSpd)speed=Math.max(0,Math.floor(speed*ch.wmSpd.m)+ch.wmSpd.a);
  const d={v:2,name:ch.name||'Unnamed adventurer',player:ch.player,race:ch.race,cls:ch.cls,sub:subName(ch),bg:ch.bg,level:lv,ab,pb,saves,svProf:K.sv.slice(),skills:{prof:[...ch.skills.prof],exp:[...ch.skills.exp],jack:ch.cls==='Bard'&&lv>=2,bonus},passives,max:ch.maxHp,hp:ch.hp,ac,init:dx+(ch.initBonus||0),speed,hd:K.hd,insp:!!ch.insp,cast,features:featList(ch.cls,lv),traits:X.tr,like:X.like,lang:X.lang,armProf:ARMP[ch.cls],wpnProf:WPP[ch.cls],fear:ch.fear,secret:ch.secret,inv:{coins:ch.inv.coins,items:ch.inv.items}};
  featDerive(ch,d);
- d.attacks=attacks(d);powDerive(ch,d);d.sr=r;
+ d.attacks=attacks(d);powDerive(ch,d);spfxDerive(ch,d);d.sr=r;
  return d;
 }
 /* the census code the DM app imports (same v2 format as the Character Builder) */
@@ -1641,7 +1644,7 @@ function renderSheet(){
  const d=derive(ch),r=d.sr;
  const tabs=TABS.filter(([k])=>k!=='spells'||hasSpells(ch)||spellKey(ch));
  if(!tabs.some(t=>t[0]===UI.tab))UI.tab='overview';
- const MX=d.max,nfx=activeFx(ch).filter(e=>!e.pow&&!e.feat).length,exb=ch.exh?`<button class="wmchip exh${ch.exh>=6?' dead':''}" data-tab="overview">${ch.exh>=6?'Dead from exhaustion':`Exhaustion ${ch.exh}`}</button>`:'';const hpPct=clamp(Math.round(100*ch.hp/Math.max(1,MX)),0,100);
+ const MX=d.max,nfx=activeFx(ch).filter(e=>!e.pow&&!e.feat&&!e.spell).length,exb=ch.exh?`<button class="wmchip exh${ch.exh>=6?' dead':''}" data-tab="overview">${ch.exh>=6?'Dead from exhaustion':`Exhaustion ${ch.exh}`}</button>`:'';const hpPct=clamp(Math.round(100*ch.hp/Math.max(1,MX)),0,100);
  $('#sheetHead').innerHTML=`${ctrlBanner(ch)}<div class="sh1"><div class="who"><h2>${esc(ch.name)}</h2><p>${esc(ch.race)} ${esc(ch.cls)} ${ch.level}${ch.sub?' · '+esc(subName(ch)):''} · ${esc(ch.bg)}</p></div>
   <div class="hpbox ${ch.hp<=0?'down':hpPct<=33?'low':''}" title="Hit points"><div class="hpn"><b>${ch.hp}</b><span>/ ${MX} HP</span>${ch.temp?`<em>+${ch.temp} temp</em>`:''}</div><div class="hpbar"><i style="width:${hpPct}%"></i></div></div>
   <div class="minis"><button class="mini" data-roll="init" title="Roll initiative"><b>${sgn(d.init)}</b><span>Init</span></button><div class="mini"><b>${d.ac}</b><span>AC</span></div><div class="mini"><b>${d.speed}</b><span>Speed</span></div><div class="mini"><b>+${d.pb}</b><span>Prof</span></div><button class="mini insp ${ch.insp?'on':''}" data-act="insp" aria-pressed="${ch.insp}" title="Inspiration"><b>${ch.insp?'★':'☆'}</b><span>Insp.</span></button></div></div>
@@ -1679,7 +1682,7 @@ function tabCombat(ch,d){
   <h3>Hit dice</h3><p>${hdLeft} of ${ch.level} d${CLS[ch.cls].hd} left <button class="btn sm" data-roll="hd" ${hdLeft<1||ch.hp>=d.max?'disabled':''}>Spend one</button></p><p class="note">On a short rest, spend hit dice to heal: roll the die and add your CON modifier (${sgn(mod(ch.ab.con))}). A long rest gives back half your hit dice.</p>
   ${ch.conc?`<div class="conc"><b>Concentrating on ${esc(BY[ch.conc]?BY[ch.conc].n:ch.conc)}</b><button class="btn sm" data-roll="concsave">CON save</button><button class="btn sm" data-act="endconc">End it</button></div>`:''}</section>
   <section class="card"><h3>Attacks</h3><div class="atks">${atk}</div><p class="note">Attack bonus comes from your gear and ability scores. On a natural 20 the damage dice double.</p>
-  ${powPanel(ch)}<h3>Resources</h3>${res.length?`<div class="reslist">${res.map(x=>`<div class="resr"><div><b>${esc(x.n)}</b><small>${x.max>=99?'unlimited':'back on a '+x.reset+' rest'}${x.note?' · '+esc(x.note):''}</small></div><div class="pips">${x.max>=99?'∞':pips(x.max,clamp(ch.res[x.k]||0,0,x.max),x.k)}</div>${x.custom?`<button class="btn sm" data-delres="${x.k}" aria-label="Remove">✕</button>`:''}</div>`).join('')}</div>`:'<p class="note">Your class has no limited-use features yet.</p>'}
+  ${spfxPanel(ch)}${powPanel(ch)}<h3>Resources</h3>${res.length?`<div class="reslist">${res.map(x=>`<div class="resr"><div><b>${esc(x.n)}</b><small>${x.max>=99?'unlimited':'back on a '+x.reset+' rest'}${x.note?' · '+esc(x.note):''}</small></div><div class="pips">${x.max>=99?'∞':pips(x.max,clamp(ch.res[x.k]||0,0,x.max),x.k)}</div>${x.custom?`<button class="btn sm" data-delres="${x.k}" aria-label="Remove">✕</button>`:''}</div>`).join('')}</div>`:'<p class="note">Your class has no limited-use features yet.</p>'}
   <details class="addres"><summary>Add your own tracker</summary><div class="row"><label class="f"><span>Name</span><input id="crN" placeholder="e.g. Potion of Healing"></label><label class="f" style="flex:0 1 90px"><span>Uses</span><input id="crM" type="number" min="1" value="1"></label><label class="f" style="flex:0 1 130px"><span>Comes back</span><select id="crR"><option value="short">Short rest</option><option value="long">Long rest</option><option value="never">Never</option></select></label><button class="btn" data-act="addres" style="flex:0 0 auto;margin-bottom:14px">Add</button></div></details></section></div>`;
 }
 function spellsOnSheet(ch,r){
@@ -1802,6 +1805,7 @@ function afterCast(ch,s,slot,how){
  const dc=r?r.dc:8+profOf(ch.level)+Math.max(mod(ch.ab.int),mod(ch.ab.wis),mod(ch.ab.cha)),atkB=r?r.atk:profOf(ch.level)+Math.max(mod(ch.ab.int),mod(ch.ab.wis),mod(ch.ab.cha));
  const lines=[];if(how==='ritual')lines.push('Cast as a ritual: no slot spent.');else if(how==='slot')lines.push(`Spent a ${ORD[slot]}-level slot.`);else if(how==='free')lines.push('No slot spent.');
  if(R.sv)lines.push(`Targets make a <b>${R.sv.toUpperCase()} save against DC ${dc}</b>${R.h?', taking half damage on a success':''}.`);
+ else{const sv=/\b(STR|DEX|CON|INT|WIS|CHA|Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) sav/i.exec(s.f||'');if(sv)lines.push(`Saves against it use <b>DC ${dc}</b>.`)}
  if(sd.count)lines.push(`${sd.count} ${sd.countN}${R.a?', one attack roll each':''}.`);
  if(s.k)lines.push(`You are concentrating on it (up to ${esc(s.d)}).`);
  const sx=spellDmgExtra(ch,s,sd);if(sx.add&&sd.dmg)sd.dmg+=sx.add;
@@ -1810,6 +1814,7 @@ function afterCast(ch,s,slot,how){
  if(R.a)acts.push({label:`Spell attack ${sgn(atkB)}`,fn:()=>rollD20(`${s.n}: spell attack`,atkB,{kinds:['all','atk','spatk',/^(touch|self)/i.test(s.g)?'matk':'ratk'],actions:res=>sd.dmg?[res.fumble?null:dmgAct(res.crit)]:[]})});
  else if(sd.dmg)acts.push(dmgAct(false));
  if(sd.heal)acts.push({label:sd.thp?'Roll temporary HP':'Roll healing',fn:()=>rollExpr(`${s.n} ${sd.thp?'temporary HP':'healing'}`,sd.heal,{min:0,heal:!sd.thp,actions:res=>[sd.thp?{label:`Give me ${res.total} temp HP`,fn:()=>{ch.temp=Math.max(ch.temp,res.total);save()}}:{label:`Heal myself by ${res.total}`,fn:()=>heal(ch,res.total)}]})});
+ acts.push(...spfxActs(ch,s,slot));
  const m=modal(`<h2>${esc(s.n)}</h2><p>${lines.join(' ')}</p><p class="note">${esc(s.f)}</p><div class="row">${acts.map((a,i)=>`<button class="btn ${i?'':'pri'}" data-a="${i}">${esc(a.label)}</button>`).join('')}<button class="btn" data-x>Done</button></div>`);
  $$('[data-a]',m).forEach(b=>b.onclick=()=>{m.close();acts[+b.dataset.a].fn()});m.querySelector('[data-x]').onclick=()=>m.close();
 }
@@ -1852,6 +1857,7 @@ function sheetClick(e){
  if(t.dataset.slot){const v=t.dataset.slot,r=spellRules(ch);if(v==='p'){const i=+t.dataset.i,n=r.pact.n;ch.pactUsed=i<n-ch.pactUsed?n-i:n-i-1}else if(v[0]==='a'){const l=+v.slice(1);ch.arcUsed[l]=ch.arcUsed[l]?0:1}else{const l=+v,i=+t.dataset.i,n=r.slots[l-1],u=ch.slotsUsed[l]||0;ch.slotsUsed[l]=i<n-u?n-i:n-i-1}return save()}
  if(t.dataset.cast)return castSpell(ch,t.dataset.cast,!!t.dataset.ritual);
  if(t.dataset.pw)return powUse(ch,t.dataset.pw);
+ if(t.dataset.spend)return spfxEnd(ch,t.dataset.spend);
  if(t.dataset.text)return showText(t.dataset.text);
  if(gearClick(ch,t))return;
  if(t.dataset.del){ch.inv.items.splice(+t.dataset.del,1);return save()}
@@ -2000,7 +2006,7 @@ function sheetBlocks(ch){
  const feats=[...d.features.map(f=>`<h4>${esc(f)}</h4>${FEATD[featBase(f)]?`<p>${esc(FEATD[featBase(f)])}</p>`:''}`),...(SUBF[ch.sub]||[]).filter(f=>f[0]<=ch.level).map(f=>`<h4>${esc(f[1])} <small>${esc(subName(ch))}</small></h4><p>${esc(f[2])}</p>`),...ch.feats.map(f=>{const o=featObj(f),F=FEATBY[o.id];return`<h4>Feat: ${esc(featLabel(o))}</h4>${F?`<p>${esc(F.d)}</p>`:''}`}),
   ...d.traits.map(t=>{const i=t.indexOf(':');return i>0?`<h4>${esc(t.slice(0,i))} <small>${esc(ch.race)}</small></h4><p>${esc(t.slice(i+1))}</p>`:`<h4>${esc(t)}</h4>`}),`<h4>Background: ${esc(ch.bg)}</h4><p>${esc(BGD[ch.bg][0])} ${esc(BGD[ch.bg][1])}</p>`];
  const eq=`<div class="sh-eq"><h3>Equipment</h3><p class="coins"><b>${ch.inv.coins.toLocaleString()}</b> Septims</p><ul>${ch.inv.items.map(i=>`<li>${i.qty>1?i.qty+' × ':''}${esc(i.name)}</li>`).join('')}</ul></div>`;
- const fxs=activeFx(ch).filter(e=>!e.pow&&!e.feat);const notes=`${fxs.length?`<div class="sh-notes"><h3>Wild Magic effects</h3>${fxs.map(e=>`<p><b>${esc(e.n)}</b>${e.c?' ('+e.c+')':''} · ${esc(SCOPEL[e.s])} · ${esc(durLabel(e.dur))}${e.uses!=null?' · '+e.uses+' uses left':''}${e.h?'':` <span class="mutd">${esc(e.t)}</span>`}</p>`).join('')}</div>`:''}<div class="sh-notes"><h3>Notes</h3>${ch.fear?`<p><b>Biggest fear:</b> ${esc(ch.fear)}</p>`:''}${ch.notes?`<p>${esc(ch.notes).replace(/\n/g,'<br>')}</p>`:''}<div class="lines"></div></div>`;
+ const fxs=activeFx(ch).filter(e=>!e.pow&&!e.feat&&!e.spell);const notes=`${fxs.length?`<div class="sh-notes"><h3>Wild Magic effects</h3>${fxs.map(e=>`<p><b>${esc(e.n)}</b>${e.c?' ('+e.c+')':''} · ${esc(SCOPEL[e.s])} · ${esc(durLabel(e.dur))}${e.uses!=null?' · '+e.uses+' uses left':''}${e.h?'':` <span class="mutd">${esc(e.t)}</span>`}</p>`).join('')}</div>`:''}<div class="sh-notes"><h3>Notes</h3>${ch.fear?`<p><b>Biggest fear:</b> ${esc(ch.fear)}</p>`:''}${ch.notes?`<p>${esc(ch.notes).replace(/\n/g,'<br>')}</p>`:''}<div class="lines"></div></div>`;
  return{head,grid,feats,eq,notes};
 }
 function spellbookParts(ch){
@@ -2089,7 +2095,7 @@ function fromCensus(o){const ch=blankChar();const CM={Bard:1,Cleric:1,Druid:1,Pa
  if(o.inv&&Array.isArray(o.inv.items))ch.inv.items=o.inv.items.map(it=>{if(it&&it.code){try{const r=readCode(it.code);if(r.type==='item'){const x=r.item;return{id:uid(),name:String(x.n||it.name||'Item'),qty:Math.max(1,+x.q||+it.qty||1),value:+x.v||0,kind:x.k||'gear',d:x.d||'',w:x.w?{...x.w,cat:x.w.cat||x.cat||undefined}:null,a:x.a||null,u:x.u||null,p:x.p||null,c:x.c!=null?+x.c:null,cLeft:x.c!=null?+x.c:null,cid:x.id||'',eq:!!it.eq}}}catch(e){}}return it});
  if(Array.isArray(o.feats))ch.feats=o.feats.map(f=>{if(typeof f==='string')return{id:'',n:f};const id=FEATBY[f.id]?f.id:'';const x={id,n:String(f.n||(FEATBY[f.id]||{}).n||'Feat')};if(f.ab)x.ab=f.ab;if(f.sk)x.sk=f.sk;return x}).filter(f=>f.n);
  if((ch.feats||[]).some(f=>f.id==='tough')){ch.maxHp=Math.max(1,ch.maxHp-2*ch.level);ch.hp=Math.min(ch.hp,ch.maxHp+2*ch.level)}
- for(const f of ch.feats||[])if(f.id==='lucky'||f.id==='martial-adept')featApply(ch,{id:f.id},null);
+ {const T=powFx(ch).flatMap(e=>e.mods);for(const t of T){let m;if(m=/^maxhp([+-]\d+)$/.exec(t))ch.maxHp=Math.max(1,ch.maxHp-(+m[1]));else if(m=/^ab\.(\w+)([+-]\d+)$/.exec(t))ch.ab[m[1]]=clamp(ch.ab[m[1]]-(+m[2]),1,30)}ch.hp=Math.min(ch.hp,ch.maxHp+T.reduce((a,t)=>a+(+((/^maxhp([+-]\d+)$/.exec(t)||[])[1]||0)),0)+(hasFeat(ch,'tough')?2*ch.level:0))}
  if(o.exh)ch.exh=clamp(+o.exh||0,0,6);
  if(Array.isArray(o.spells)){const byN=Object.fromEntries(SPELLS.map(s=>[s.n.toLowerCase(),s]));for(const x of o.spells){const s=byN[String(x.n||'').toLowerCase()];if(!s)continue;if(s.l===0){if(!ch.spells.cant.includes(s.i))ch.spells.cant.push(s.i)}else{if(!ch.spells.known.includes(s.i))ch.spells.known.push(s.i);if(x.p&&!ch.spells.prep.includes(s.i))ch.spells.prep.push(s.i)}}}
  if(Array.isArray(o.wm))for(const w of o.wm){const c=String(w&&w.c||'');let r=null;try{r=readCode(c)}catch(e){}const onlyDur=r&&r.type==='effect'&&/^(lr|sr|perm|once|week|combat|sess\d+|days\d+|turns\d+|rounds\d+)?$/i.test(r.mech.trim());const sc={character:'C',player:'P',party:'A'}[w.s]||'C';if((!r||r.type==='bad'||onlyDur)&&w&&w.n){if(sc!=='P'){const e=makeFx({n:String(w.n),t:'',s:sc,l:'Custom',m:onlyDur&&r.mech.trim()?r.mech.trim():'perm',custom:true},{});ch.wm.push(e)}}else if(onlyDur){}else if(r&&r.type==='effect'){const e=makeFx({n:w.n||'Wild Magic effect',t:'',s:r.scope,l:'Code',m:r.mech},{});e.code=`WE1 ${r.scope} ${r.mech}`.trim();if(e.s!=='P')ch.wm.push(e)}else if(r&&r.type==='legacy'){const src=WMBY[r.code];const e=makeFx(src,{});e.s={character:'C',player:'P',party:'A'}[w.s]||src.s||'C';if(e.s!=='P')ch.wm.push(e)}}
@@ -2174,7 +2180,7 @@ function makeFx(src,vars={},pickIdx=null,scope=null){
  return e;
 }
 /* which effects are on this character right now */
-const activeFx=ch=>ch?[...(ch.wm||[]),...profile(ch).wm,...itemFx(ch),...featFx(ch),...powFx(ch)]:[];
+const activeFx=ch=>ch?[...(ch.wm||[]),...profile(ch).wm,...itemFx(ch),...featFx(ch),...powFx(ch),...spfxFx(ch)]:[];
 function fxHolder(ch,e){return(ch.wm||[]).includes(e)?ch.wm:profile(ch).wm}
 function endFx(ch,e,why){const arr=fxHolder(ch,e);const i=arr.indexOf(e);if(i>=0)arr.splice(i,1);ch.wmEnded=ch.wmEnded||[];ch.wmEnded.unshift({...e,ended:Date.now(),why:why||''});ch.wmEnded=ch.wmEnded.slice(0,40)}
 
@@ -2238,7 +2244,7 @@ function wmAfterRoll(ch,w){
 }
 /* rests */
 function wmRest(ch,kind){
- powRest(ch,kind);const ended=[];
+ powRest(ch,kind);spfxRest(ch,kind);const ended=[];
  for(const e of activeFx(ch).filter(x=>!x.item)){
   if(e.dur==='lr'&&kind==='long'||e.dur==='sr'){ended.push(e.n);endFx(ch,e,kind+' rest');continue}
   if(kind==='long'&&e.reset==='day'&&e.usesMax!=null)e.uses=e.usesMax;
@@ -2847,7 +2853,7 @@ function dmgAdjust(ch,n,type,src){const T=fxToks(ch),why=[];
  if(ch.wardUp&&resMax(ch,'ward')>0){const a=Math.min(resLeft(ch,'ward'),n);if(a>0){ch.res.ward=(ch.res.ward||0)+a;n-=a;why.push(`Arcane Ward absorbs ${a}.`)}}
  return{n,why}}
 /* features that leave you at 1 HP instead of 0 */
-function stayUp(ch){for(const[k,id,n]of[['undy','undying','Undying Sentinel'],['re','relend','Relentless Endurance']]){const p=PWL.find(x=>x.id===id);if(p&&powOn(ch,p)&&resLeft(ch,k)>0){ch.res[k]=(ch.res[k]||0)+1;return n}}return''}
+function stayUp(ch){const dw=(ch.spfx||[]).find(x=>/\bdeathward\b/.test(x.m));if(dw){ch.spfx=ch.spfx.filter(x=>x!==dw);return'Death Ward'}for(const[k,id,n]of[['undy','undying','Undying Sentinel'],['re','relend','Relentless Endurance']]){const p=PWL.find(x=>x.id===id);if(p&&powOn(ch,p)&&resLeft(ch,k)>0){ch.res[k]=(ch.res[k]||0)+1;return n}}return''}
 /* features that add to spell damage */
 function spellDmgExtra(ch,s,sd){const o={add:'',notes:[],one2:false};if(!sd||!sd.dmg)return o;const L=ch.level,cl=s.c||'',dt=String(sd.dt||'');
  const add=(v,n)=>{if(v){o.add+=sgnS(v);o.notes.push(`${n}: ${sgnS(v)} added.`)}};
@@ -2892,7 +2898,7 @@ P({id:'attune',name:'Totemic Attunement',sub:'totem',lv:14,kind:'info',choice:{k
 /* ===== Bard ===== */
 const biDie=L=>L>=15?12:L>=10?10:L>=5?8:6;
 P({id:'bi',name:'Bardic Inspiration',cls:'Bard',kind:'act',res:{k:'bi'},btn:'Inspire an ally',run:ch=>infoBox('Bardic Inspiration',`<p>One ally within 60 ft gets a <b>d${biDie(ch.level)}</b> to add to one attack, check or save in the next 10 minutes.</p>`,[{label:`Roll the d${biDie(ch.level)} for them`,fn:()=>rollExpr('Bardic Inspiration',`1d${biDie(ch.level)}`)}]),info:ch=>`Die: d${biDie(ch.level)}. Uses: CHA modifier.`});
-P({id:'jack',name:'Jack of All Trades',cls:'Bard',lv:2,kind:'info',info:ch=>`+${half(pPB(ch))} on checks you aren’t proficient in. Already in your skills and initiative.`,dv:(ch,d)=>{d.init+=half(d.pb)}});
+P({id:'jack',name:'Jack of All Trades',cls:'Bard',lv:2,kind:'info',rnote:(ch,k)=>{const s=k.find(x=>/^skill\./.test(x));return k.includes('init')||(s&&!ch.skills.prof.includes(s.slice(6).replace(/_/g,' ')))?`+${half(pPB(ch))} included`:''},info:ch=>`+${half(pPB(ch))} on checks you aren’t proficient in. Already in your skills and initiative.`,dv:(ch,d)=>{d.init+=half(d.pb)}});
 P({id:'songrest',name:'Song of Rest',cls:'Bard',lv:2,kind:'act',btn:'Roll Song of Rest',run:ch=>{const s=ch.level>=17?12:ch.level>=13?10:ch.level>=9?8:6;rollExpr('Song of Rest (each ally who spent Hit Dice heals this much extra)',`1d${s}`,{actions:r=>[{label:'I spent Hit Dice too: heal me',fn:()=>heal(cur(),r.total)}]})},info:ch=>`d${ch.level>=17?12:ch.level>=13?10:ch.level>=9?8:6} extra healing on a short rest.`});
 P({id:'exp-bard',name:'Expertise',cls:'Bard',lv:3,kind:'info',info:()=>'Double proficiency on your expertise skills. Already in your skills.'});
 P({id:'font-insp',name:'Font of Inspiration',cls:'Bard',lv:5,kind:'info',info:()=>'Bardic Inspiration comes back on a short rest (the tracker does this).'});
@@ -2976,7 +2982,7 @@ P({id:'surge',name:'Action Surge',cls:'Fighter',lv:2,kind:'act',res:{k:'as'},btn
 P({id:'xatk-f',name:'Extra Attack',cls:'Fighter',lv:5,kind:'info',info:ch=>`You attack ${ch.level>=20?4:ch.level>=11?3:2} times when you take the Attack action.`,alias:['Extra Attack (3 attacks)','Extra Attack (4 attacks)']});
 P({id:'indom',name:'Indomitable',cls:'Fighter',lv:9,kind:'post',k:['save'],res:{k:'ind'},label:'Indomitable: reroll this save',run:(ch,r,again)=>rerollWith(ch,r,again,'Indomitable')});
 P({id:'impcrit',name:'Improved Critical',sub:'champion',lv:3,kind:'pass',m:ch=>ch.level>=15?'crit=18':'crit=19',info:ch=>`Critical hits on ${ch.level>=15?18:19}–20.`});
-P({id:'athlete-r',name:'Remarkable Athlete',sub:'champion',lv:7,kind:'pass',dv:(ch,d)=>{const h=Math.ceil(d.pb/2);for(const[k]of SK)if(['str','dex','con'].includes(SKA[k])&&!ch.skills.prof.includes(k))d.skills.bonus[k]+=h;d.init+=h},m:ch=>{const h=Math.ceil(pPB(ch)/2);return`mod.rawchk.str=+${h} mod.rawchk.dex=+${h} mod.rawchk.con=+${h}`},info:ch=>`+${Math.ceil(pPB(ch)/2)} to STR, DEX and CON checks you aren’t proficient in (applied), including initiative.`});
+P({id:'athlete-r',name:'Remarkable Athlete',sub:'champion',lv:7,kind:'pass',rnote:(ch,k)=>{const s=k.find(x=>/^skill\./.test(x));const sk=s&&s.slice(6).replace(/_/g,' ');return k.includes('init')||(sk&&['str','dex','con'].includes(SKA[sk])&&!ch.skills.prof.includes(sk))?`+${Math.ceil(pPB(ch)/2)} included`:''},dv:(ch,d)=>{const h=Math.ceil(d.pb/2);for(const[k]of SK)if(['str','dex','con'].includes(SKA[k])&&!ch.skills.prof.includes(k))d.skills.bonus[k]+=h;d.init+=h},m:ch=>{const h=Math.ceil(pPB(ch)/2);return`mod.rawchk.str=+${h} mod.rawchk.dex=+${h} mod.rawchk.con=+${h}`},info:ch=>{const h=Math.ceil(pPB(ch)/2);const L=SK.filter(([k])=>['str','dex','con'].includes(SKA[k])&&!ch.skills.prof.includes(k)).map(([,l])=>l);const P=SK.filter(([k])=>['str','dex','con'].includes(SKA[k])&&ch.skills.prof.includes(k)).map(([,l])=>l);return`Adding +${h} now to: initiative, plain Strength, Dexterity and Constitution checks${L.length?', '+L.join(', '):''}.${P.length?` Not to ${P.join(', ')}: you’re already proficient, so the rule doesn’t add it.`:''} Saving throws aren’t checks, so they don’t get it.`}});
 P({id:'addstyle',name:'Additional Fighting Style',sub:'champion',lv:10,kind:'pass',choice:{key:'fs2',label:'Second fighting style',opts:STYLES},m:ch=>({archery:'mod.rwpn=+2',defense:armored(ch)?'ac+1':'',dueling:'dmg.m1h=+2'}[pc(ch,'fs2')]||''),info:ch=>pc(ch,'fs2')?'Applied.':'Choose a second style.'});
 P({id:'supcrit',name:'Superior Critical',sub:'champion',lv:15,kind:'info',info:()=>'Critical hits on 18–20 (applied).'});
 P({id:'survivor',name:'Survivor',sub:'champion',lv:18,kind:'act',btn:'Start of turn: regain HP',run:ch=>{const d=derive(ch);if(ch.hp<=0||ch.hp>half(d.max)){toast('Survivor works when you have no more than half your HP and at least 1.');return}heal(ch,5+pM(ch,'con'));toast(`Survivor: +${5+pM(ch,'con')} HP.`)}});
@@ -3018,7 +3024,7 @@ P({id:'wholeness',name:'Wholeness of Body',sub:'openhand',lv:6,kind:'act',res:{k
 P({id:'tranq',name:'Tranquility',sub:'openhand',lv:11,kind:'info',info:ch=>`After a long rest you are under Sanctuary until you attack (save DC ${kiDC(ch)}).`});
 P({id:'quiver',name:'Quivering Palm',sub:'openhand',lv:17,kind:'act',res:{k:'ki'},cost:3,btn:'Quivering Palm (3 ki)',run:ch=>infoBox('Quivering Palm',`<p>When you end the vibrations, the target makes a <b>CON save, DC ${kiDC(ch)}</b>: it drops to 0 HP on a failure, or takes 10d10 necrotic on a success.</p>`,[{label:'Roll 10d10',fn:()=>dmgOut('Quivering Palm (necrotic)','10d10')}])});
 P({id:'shadowarts',name:'Shadow Arts',sub:'shadow',lv:3,kind:'act',res:{k:'ki'},cost:2,btn:'Cast a shadow spell (2 ki)',run:()=>toast('Shadow Arts: cast Darkness, Darkvision, Pass without Trace or Silence.')});
-P({id:'shadowstep',name:'Shadow Step',sub:'shadow',lv:6,kind:'tog',btn:'Shadow Step',m:()=>'adv.matk',say:()=>'Teleport 60 ft between shadows; advantage on your next melee attack (end it after that attack).'});
+P({id:'shadowstep',name:'Shadow Step',sub:'shadow',lv:6,kind:'tog',btn:'Shadow Step',once:['matk'],m:()=>'adv.matk',say:()=>'Teleport 60 ft between shadows; advantage on your next melee attack (it switches off after that attack).'});
 P({id:'cloak-m',name:'Cloak of Shadows',sub:'shadow',lv:11,kind:'tog',btn:'Cloak of Shadows',start:ch=>{if(!ch.conds.includes('invisible'))ch.conds.push('invisible')},off:ch=>{ch.conds=ch.conds.filter(c=>c!=='invisible')},say:()=>'Invisible while in dim light or darkness until you attack or cast.'});
 P({id:'opportunist',name:'Opportunist',sub:'shadow',lv:17,kind:'info',info:()=>'Reaction attack against a creature within 5 ft that is hit by someone else.'});
 P({id:'elements',name:'Disciple of the Elements',sub:'elements',lv:3,kind:'act',btn:'Use a discipline',run:ch=>{const m=modal(`<h2>Elemental discipline</h2><p>How many ki does it cost? (Max ${ch.level>=17?6:ch.level>=13?5:ch.level>=9?4:ch.level>=5?3:2} per discipline.)</p><div class="row">${[1,2,3,4,5,6].map(n=>`<button class="btn" data-n="${n}">${n} ki</button>`).join('')}</div>`);$$('[data-n]',m).forEach(b=>b.onclick=()=>{m.close();if(spend(ch,'ki',+b.dataset.n,'Discipline')){save();toast(`Spent ${b.dataset.n} ki. Spell save DC ${kiDC(ch)}.`)}})},alias:['Extra discipline'],info:ch=>`Discipline save DC ${kiDC(ch)}.`});
@@ -3031,9 +3037,9 @@ const smiteDice=(ch,lv)=>Math.min(5,1+lv);
 P({id:'smite',name:'Divine Smite',cls:'Paladin',lv:2,kind:'rider',slot:1,maxSlot:9,x:(ch,lv)=>lv?`${smiteDice(ch,lv)}d8`:'2d8+',btn:'Divine Smite',f:a=>!/range/.test(a.notes||''),info:()=>'Spend a slot on a melee hit: 2d8 radiant, +1d8 per slot level above 1st (max 5d8). +1d8 more against undead or fiends.'});
 P({id:'dhealth',name:'Divine Health',cls:'Paladin',lv:3,kind:'info',info:()=>'Immune to disease.'});
 P({id:'xatk-p',name:'Extra Attack',cls:'Paladin',lv:5,kind:'info',info:()=>'You attack twice when you take the Attack action.'});
-P({id:'auraprot',name:'Aura of Protection',cls:'Paladin',lv:6,kind:'pass',dv:(ch,d)=>{const b=Math.max(1,mod(d.ab.cha));for(const k of ABS)d.saves[k]+=b},info:ch=>`+${Math.max(1,pM(ch,'cha'))} to all your saving throws (applied), and allies within ${ch.level>=18?30:10} ft.`});
+P({id:'auraprot',name:'Aura of Protection',cls:'Paladin',lv:6,kind:'pass',rnote:(ch,k)=>k.includes('save')?`+${Math.max(1,pM(ch,'cha'))} included`:'',dv:(ch,d)=>{const b=Math.max(1,mod(d.ab.cha));for(const k of ABS)d.saves[k]+=b},info:ch=>`+${Math.max(1,pM(ch,'cha'))} to all your saving throws (applied), and allies within ${ch.level>=18?30:10} ft.`});
 P({id:'auracour',name:'Aura of Courage',cls:'Paladin',lv:10,kind:'pass',m:()=>'imm.frightened',info:()=>'You and allies nearby can’t be frightened while you’re conscious.'});
-P({id:'impsmite',name:'Improved Divine Smite',cls:'Paladin',lv:11,kind:'pass',m:()=>'dmg.matk=+1d8',info:()=>'+1d8 radiant on every melee weapon hit (added to your damage).'});
+P({id:'impsmite',name:'Improved Divine Smite',cls:'Paladin',lv:11,kind:'pass',m:()=>'dmg.mwpn=+1d8',info:()=>'+1d8 radiant on every melee weapon hit (added to your damage).'});
 P({id:'cleanse',name:'Cleansing Touch',cls:'Paladin',lv:14,kind:'act',res:{k:'ct',n:'Cleansing Touch',max:ch=>Math.max(1,pM(ch,'cha')),reset:'long'},btn:'Cleansing Touch',run:()=>toast('Cleansing Touch: end one spell on yourself or a willing creature you touch.')});
 P({id:'sacred',name:'Channel Divinity: Sacred Weapon',sub:'devotion',lv:3,kind:'tog',res:{k:'cd'},btn:'Sacred Weapon',m:ch=>`mod.wpn=+${Math.max(1,pM(ch,'cha'))}`,say:ch=>`+${Math.max(1,pM(ch,'cha'))} to weapon attacks for 1 minute.`});
 P({id:'unholy',name:'Channel Divinity: Turn the Unholy',sub:'devotion',lv:3,kind:'act',res:{k:'cd'},btn:'Turn the Unholy',run:ch=>infoBox('Turn the Unholy',`<p>Fiends and undead within 30 ft make a <b>WIS save, DC ${pDC(ch,'cha')}</b> or are turned for 1 minute.</p>`)});
@@ -3110,7 +3116,7 @@ P({id:'affinity',name:'Elemental Affinity',sub:'draconic',lv:6,kind:'tog',res:{k
 P({id:'wings',name:'Dragon Wings',sub:'draconic',lv:14,kind:'tog',btn:'Spread your wings',say:ch=>`Flying speed ${derive(ch).speed} ft.`});
 P({id:'presence',name:'Draconic Presence',sub:'draconic',lv:18,kind:'tog',res:{k:'sp'},cost:5,btn:'Draconic Presence (5 points)',say:ch=>`For 1 minute, creatures within 60 ft make a WIS save, DC ${pDC(ch,'cha')}, or are charmed or frightened.`});
 P({id:'surgef',name:'Wild Magic Surge',sub:'wild',kind:'info',info:()=>'Roll for a surge on the Wild Magic tab when your DM asks.'});
-P({id:'tides',name:'Tides of Chaos',sub:'wild',kind:'tog',res:{k:'toc'},btn:'Tides of Chaos',m:()=>'adv.all',say:()=>'Advantage on your next attack, check or save (end it after that roll).'});
+P({id:'tides',name:'Tides of Chaos',sub:'wild',kind:'tog',res:{k:'toc'},btn:'Tides of Chaos',once:['atk','check','save'],m:()=>'adv.all',say:()=>'Advantage on your next attack, check or save (it switches off after that roll).'});
 P({id:'bend',name:'Bend Luck',sub:'wild',lv:6,kind:'act',res:{k:'sp'},cost:2,btn:'Bend Luck (2 points)',run:()=>rollExpr('Bend Luck: add or subtract this from the roll','1d4')});
 P({id:'controlled',name:'Controlled Chaos',sub:'wild',lv:14,kind:'info',info:()=>'When you surge, roll twice and pick either result.'});
 P({id:'bombard',name:'Spell Bombardment',sub:'wild',lv:18,kind:'info',info:()=>'When a damage die rolls its highest number, roll it again and add it (once per turn).'});
@@ -3179,7 +3185,7 @@ P({id:'sub-spell2',name:'Spellcasting',sub:'at',lv:3,kind:'info',info:()=>'Wizar
 P({id:'stoneend',name:'Stone’s Endurance',race:'Nord',kind:'act',res:{k:'se'},btn:'Reduce the last hit',run:ch=>rollExpr('Stone’s Endurance: damage reduced by',`1d12+${pM(ch,'con')}`,{min:0}).then(r=>{if(r)reduceLast(cur(),r.total,'Stone’s Endurance')})});
 P({id:'mtnborn',name:'Mountain Born',race:'Nord',kind:'pass',m:()=>'res.cold',info:()=>'Resistance to cold damage (applied).'});
 P({id:'powbuild',name:'Powerful Build',race:'Nord',kind:'info',info:ch=>`Carrying capacity ${ch.ab.str*30} lb.`});
-P({id:'fey',name:'Fey Ancestry',race:['Breton','Dunmer','Altmer','Bosmer','Elf','Half-Elf'],kind:'pass',m:()=>'adv.vs.charm imm.sleep',info:()=>'Advantage on saves against being charmed (choose “being charmed” as the situation). Magic can’t put you to sleep.'});
+P({id:'fey',name:'Fey Ancestry',race:['Breton','Dunmer','Altmer','Bosmer','Elf','Half-Elf'],kind:'pass',m:()=>'adv.vs.charm',info:()=>'Advantage on saves against being charmed (choose “being charmed” as the situation). Magic can’t put you to sleep.'});
 P({id:'dark',name:'Darkvision 60 ft',race:['Breton','Dunmer','Altmer','Bosmer','Khajiit','Orsimer','Dwarf','Elf','Gnome','Half-Elf','Half-Orc','Tiefling'],kind:'info',info:()=>'See in darkness within 60 ft as if it were dim light.'});
 P({id:'keen',name:'Keen Senses',race:['Dunmer','Altmer','Bosmer'],kind:'info',info:()=>'Proficient in Perception (in your skills).'});
 P({id:'trance',name:'Trance',race:['Dunmer','Altmer','Bosmer','Elf'],kind:'info',info:()=>'A long rest takes you 4 hours.'});
@@ -3291,6 +3297,100 @@ function fontBox(ch){const r=spellRules(ch);const left=resLeft(ch,'sp'),max=resM
  m.querySelector('[data-x]').onclick=()=>m.close();
  $$('[data-s2p]',m).forEach(b=>b.onclick=()=>{const l=+b.dataset.s2p;ch.slotsUsed[l]=(ch.slotsUsed[l]||0)+1;ch.res.sp=Math.max(0,(ch.res.sp||0)-l);m.close();save();toast(`Font of Magic: +${l} sorcery point${l>1?'s':''}.`)});
  $$('[data-p2s]',m).forEach(b=>b.onclick=()=>{const l=+b.dataset.p2s;if(!spend(ch,'sp',SPC[l],'Font of Magic'))return;ch.slotsUsed[l]=Math.max(0,(ch.slotsUsed[l]||0)-1);m.close();save();toast(`Font of Magic: a ${ORD[l]}-level slot is back.`)})}
+
+/* ---------- spells that change your own numbers, or need a roll the spell card doesn't have ----------
+ Each entry gives buttons on the cast card. "me" buttons put a spell effect on you: its mechanics apply to your rolls,
+ AC, speed and HP until it ends (concentration ends, a rest, or you end it on the Combat tab). */
+const SPX={};
+const sx=(id,o)=>SPX[id]=o;
+const me=(label,m,extra={})=>({label,me:{m,...extra}});
+const rl=(label,expr,o={})=>({label,roll:expr,...o});
+sx('bless',{b:[me('I’m a target: +1d4 to my attacks and saves','mod.atk=+1d4 mod.save=+1d4')]});
+sx('bane',{b:[rl('Roll the 1d4 a target subtracts','1d4')]});
+sx('guidance',{b:[me('I’m the target: +1d4 to my next check','mod.check=+1d4',{once:['check']})]});
+sx('resistance',{b:[me('I’m the target: +1d4 to my next save','mod.save=+1d4',{once:['save']})]});
+sx('true-strike',{b:[me('Advantage on my next attack','adv.atk',{once:['atk']})]});
+sx('enhance-ability',{b:[...['str','dex','con','int','wis','cha'].map(k=>me(`Me: advantage on ${ABFULL[k]} checks`,`adv.check.${k}`)),rl('Bear’s Endurance temp HP (2d6)','2d6',{temp:1})]});
+sx('enlarge-reduce',{b:[me('Enlarge me: +1d4 weapon damage, advantage on STR','dmg.wpn=+1d4 adv.check.str adv.save.str'),me('Reduce me: −1d4 weapon damage, disadvantage on STR','dmg.wpn=-1d4 dis.check.str dis.save.str')]});
+sx('hunters-mark',{b:[me('Mark: +1d6 on my weapon hits against it','dmg.wpn=+1d6',{tip:'Only against the marked creature.'})]});
+sx('hex',{b:[me('Hex: +1d6 necrotic on my hits against it','dmg.atk=+1d6',{tip:'Only against the hexed creature.'})]});
+sx('divine-favor',{b:[me('+1d4 radiant on my weapon hits','dmg.wpn=+1d4')]});
+sx('bestow-curse',{b:[me('Curse: +1d8 necrotic on my hits against it','dmg.atk=+1d8',{tip:'Only against the cursed creature.'})]});
+sx('shield',{b:[me('+5 AC until my next turn','ac+5')]});
+sx('shield-of-faith',{b:[me('I’m the target: +2 AC','ac+2')]});
+sx('mage-armor',{b:[me('I’m the target: AC 13 + DEX','',{dv:'magearmor'})]});
+sx('barkskin',{b:[me('I’m the target: AC at least 16','',{dv:'barkskin'})]});
+sx('haste',{b:[me('I’m hasted: +2 AC, double speed, advantage on DEX saves','ac+2 spd*2 adv.save.dex',{endNote:'When it ends you can’t move or act for a turn.'})]});
+sx('longstrider',{b:[me('I’m the target: +10 ft speed','spd+10')]});
+sx('foresight',{b:[me('I’m the target: advantage on everything','adv.atk adv.check adv.save')]});
+sx('holy-aura',{b:[me('I’m inside: advantage on saves','adv.save')]});
+sx('beacon-of-hope',{b:[me('I’m a target: advantage on WIS and death saves, max healing','adv.save.wis adv.death maxheal')]});
+sx('protection-from-energy',{b:['acid','cold','fire','lightning','thunder'].map(t=>me(`Me: resist ${t}`,'res.'+t))});
+sx('protection-from-poison',{b:[me('I’m the target: advantage vs poison, resist poison','adv.vs.poison res.poison')]});
+sx('stoneskin',{b:[me('I’m the target: resist weapon damage','res.bludgeoning res.piercing res.slashing',{tip:'Nonmagical weapons only.'})]});
+sx('gaseous-form',{b:[me('I’m mist: resist weapon damage','res.bludgeoning res.piercing res.slashing')]});
+sx('warding-bond',{b:[me('I’m the warded one: +1 AC and saves, resist all damage','ac+1 mod.save=+1 res.all')]});
+sx('mind-blank',{b:[me('I’m the target: immune to psychic damage and charm','imm.psychic imm.charmed')]});
+sx('freedom-of-movement',{b:[me('I’m the target: no paralysis or restraint','imm.paralyzed imm.restrained imm.grappled')]});
+sx('heroism',{b:[me('I’m the target: can’t be frightened','imm.frightened',{temp:'mod'})]});
+sx('aid',{b:[me('I’m a target: more max HP','',{aid:1})]});
+sx('death-ward',{b:[me('I’m the target: drop to 1 HP instead of 0, once','deathward')]});
+sx('pass-without-trace',{b:[me('+10 to my Stealth','mod.skill.stealth=+10')]});
+sx('glibness',{b:[me('My CHA checks are at least 15','floor.check.cha=15')]});
+sx('blur',{b:[me('Blurred','',{tip:'Attackers that rely on sight have disadvantage against you.'})]});
+sx('mirror-image',{b:[me('Three duplicates','',{tip:'When you’re attacked, roll a d20: 6+ (3 copies), 8+ (2), 11+ (1) hits a copy instead.'}),rl('Roll for a duplicate','1d20')]});
+sx('greater-invisibility',{b:[me('I’m invisible','',{cond:'invisible'})]});
+sx('invisibility',{b:[me('I’m invisible (ends if I attack or cast)','',{cond:'invisible'})]});
+sx('shillelagh',{b:[me('My club or quarterstaff uses my spell ability, 1d8','',{dv:'shillelagh'})]});
+sx('alter-self',{b:[me('Natural weapons: 1d6 unarmed strikes','',{dv:'claws'})]});
+sx('heroes-feast',{b:[rl('Roll the extra max HP (2d10)','2d10',{feast:1})]});
+sx('false-life',{});
+sx('color-spray',{b:[rl('Roll HP of creatures blinded','6d10',{up:'2d10',base:1})]});
+sx('sleep',{b:[rl('Roll HP of creatures put to sleep','5d8',{up:'2d8',base:1})]});
+sx('blink',{b:[rl('End of turn: roll for Blink (11+ you vanish)','1d20')]});
+sx('confusion',{b:[rl('Roll a target’s behavior (d10)','1d10',{note:'1: moves randomly. 2–6: does nothing. 7–8: attacks a random creature in reach. 9–10: acts normally.'})]});
+sx('contact-other-plane',{b:[rl('Failed the DC 15 INT save: 6d6 psychic','6d6',{self:1})]});
+sx('forbiddance',{b:[rl('Damage to a creature entering (5d10)','5d10')]});
+sx('geas',{b:[rl('Damage when it disobeys (5d10 psychic)','5d10')]});
+sx('glyph-of-warding',{b:[rl('Explosive runes damage (DEX save, half)','5d8',{up:'1d8',base:3})]});
+sx('symbol',{b:[rl('Death glyph damage (10d10 necrotic, CON save half)','10d10')]});
+sx('weird',{b:[rl('Psychic damage each turn (4d10)','4d10')]});
+sx('prismatic-spray',{b:[rl('Which color (d8)','1d8',{note:'1 red fire, 2 orange acid, 3 yellow lightning, 4 green poison, 5 blue cold (10d6 each, DEX half), 6 indigo restrained/petrified, 7 violet blinded/banished, 8 two rays.'}),rl('10d6 damage','10d6')]});
+sx('time-stop',{b:[rl('How many turns you get','1d4+1')]});
+/* the effects on the character */
+function spfxFx(ch){if(!ch||!ch.spfx)return[];ch.spfx=ch.spfx.filter(x=>!x.conc||ch.conc===x.conc);
+ return ch.spfx.filter(x=>x.m).map(x=>{const e=makeFx({n:x.n,t:'',s:'C',l:'Spell',m:'perm '+x.m});e.id='sp-'+x.id;e.item=true;e.spell=true;return e})}
+function spfxDerive(ch,d){for(const x of ch.spfx||[]){if(x.conc&&ch.conc!==x.conc)continue;const dx=mod(d.ab.dex);
+ if(x.dv==='magearmor'&&!(ch.inv.items||[]).some(i=>i.eq&&i.a&&i.a.base))d.ac=Math.max(d.ac,13+dx+(ch.wmAc?ch.wmAc.a:0)+(+ch.acBonus||0)+(ch.inv.items||[]).filter(i=>i.eq&&i.a&&i.a.shield).reduce((a,s)=>a+(+s.a.shield||0)+(+s.a.bonus||0),0));
+ if(x.dv==='barkskin')d.ac=Math.max(d.ac,16);
+ if(x.dv==='shillelagh'){const r=spellRules(ch);const m=r?r.m:0,pb=d.pb;for(const a of d.attacks)if(/club|quarterstaff|staff/i.test(a.name)&&!/great/i.test(a.name)){a.hit=m+pb;a.dmg=`1d8${m?(m>0?'+':'')+m:''}`;a.notes=(a.notes?a.notes+', ':'')+'Shillelagh'}}
+ if(x.dv==='claws'){const s=mod(d.ab.str);for(const a of d.attacks)if(a.unarmed){a.dmg=`1d6${s?(s>0?'+':'')+s:''}`;a.notes='Alter Self claws, magical'}}}}
+function spfxAdd(ch,s,o,slot){ch.spfx=ch.spfx||[];const short=!/8 hours|24 hours|until|days?/.test(s.d||'');
+ const x={id:uid(),k:s.i,n:s.n,m:o.mFn?o.mFn(slot||s.l):(o.m||''),dv:o.dv||'',once:o.once||null,conc:s.k?s.i:null,end:short?'short':'long',tip:o.tip||''};
+ if(o.aid){const n=5*Math.max(0,(slot||2)-1);x.m=`maxhp+${n}`;ch.hp+=n}
+ if(o.cond&&!ch.conds.includes(o.cond)){ch.conds.push(o.cond);x.cond=o.cond}
+ if(o.temp==='mod'){const r=spellRules(ch);tempSet(ch,s.n,Math.max(1,r?r.m:1))}
+ ch.spfx=ch.spfx.filter(y=>!(y.k===s.i&&y.m===x.m));ch.spfx.push(x);save();toast(`${s.n} is on you.${o.tip?' '+o.tip:''}${o.endNote?' '+o.endNote:''}`)}
+function spfxEnd(ch,id){const x=(ch.spfx||[]).find(y=>y.id===id);if(!x)return;ch.spfx=ch.spfx.filter(y=>y!==x);if(x.cond)ch.conds=ch.conds.filter(c=>c!==x.cond);save();toast(`${x.n} ended.`)}
+function spfxRest(ch,kind){ch.spfx=(ch.spfx||[]).filter(x=>{const go=kind==='long'||x.end==='short';if(go&&x.cond)ch.conds=ch.conds.filter(c=>c!==x.cond);return!go})}
+function spfxOnce(ch,kinds){let hit=false;ch.spfx=(ch.spfx||[]).filter(x=>{if(x.once&&x.once.some(k=>kinds.includes(k))){hit=true;setTimeout(()=>toast(`${x.n} used up.`),60);return false}return true});return hit}
+function spfxActs(ch,s,slot){const o=SPX[s.i];if(!o||!o.b)return[];return o.b.map(b=>({label:b.label,fn:()=>{
+ if(b.fn)return b.fn(cur());if(b.me)return spfxAdd(ch,s,b.me,slot);
+ let e=b.roll;if(b.up&&slot>b.base){const p=parseDice(b.up).groups[0];const q=parseDice(e).groups[0];e=diceText([{n:q.n+p.n*(slot-b.base),s:q.s}],parseDice(e).flat)}
+ rollExpr(`${s.n}: ${b.label}`,e,{min:0,note:b.note||'',actions:r=>[b.self?{label:`Take ${r.total} damage`,fn:()=>applyDamage(cur(),r.total,'psychic','spell')}:null,b.temp?{label:`Give me ${r.total} temp HP`,fn:()=>tempSet(cur(),s.n,r.total)}:null,b.feast?{label:`I feasted: +${r.total} max HP`,fn:()=>{const c=cur();spfxAdd(c,{...s,d:'24 hours',k:0},{m:`maxhp+${r.total} imm.poison imm.poisoned imm.frightened adv.save.wis`});c.hp=Math.min(mx(c),c.hp+r.total);save()}}:null].filter(Boolean)})}}))}
+function spfxPanel(ch){const L=(ch.spfx||[]).filter(x=>!x.conc||ch.conc===x.conc);if(!L.length)return'';
+ return`<h3>Spells on you</h3><div class="pwgrid">${L.map(x=>`<div class="pwr"><b>${esc(x.n)}</b>${x.m?`<p class="pwi">${esc(fxLines({mods:x.m.split(' '),inst:[]}).join(' ')||x.m)}</p>`:''}${x.tip?`<small class="note">${esc(x.tip)}</small>`:''}<button class="btn sm" data-spend="${x.id}">End it</button></div>`).join('')}</div>`}
+/* more spells: slot-based buffs, reminders of what's on you, self-healing and checks */
+sx('magic-weapon',{b:[me('My weapon becomes magic','',{mFn:sl=>{const n=sl>=6?3:sl>=4?2:1;return`mod.wpn=+${n} dmg.wpn=+${n}`}})]});
+sx('protection-from-evil-and-good',{b:[me('I’m the target','adv.vs.fiend',{tip:'Aberrations, celestials, elementals, fey, fiends and undead have disadvantage attacking you; choose “fiends or undead” as the situation for saves against their charm or fear.'})]});
+sx('sanctuary',{b:[me('I’m warded','',{tip:`Attackers must pass a WIS save against your spell DC first. Ends if you attack or cast at an enemy.`})]});
+for(const[id,t]of[['fly','Flying speed 60 ft.'],['jump','Jump distance tripled.'],['spider-climb','Climb walls and ceilings at walking speed.'],['darkvision','Darkvision 60 ft.'],['see-invisibility','You see invisible creatures.'],['true-seeing','Truesight 120 ft.'],['water-breathing','You breathe underwater.'],['water-walk','You walk on liquids.'],['expeditious-retreat','Dash as a bonus action each turn.'],['feather-fall','You fall 60 ft per round and take no falling damage.'],['levitate','You float, moving up or down 20 ft a turn.'],['meld-into-stone','You’re inside the stone.'],['etherealness','You’re on the Ethereal Plane.'],['nondetection','Hidden from divination.'],['tongues','You understand every language.'],['comprehend-languages','You understand spoken and written languages.'],['disguise-self','You look different.'],['detect-magic','You sense magic within 30 ft.'],['detect-thoughts','You can read surface thoughts.'],['find-traps','You sense traps within 120 ft.']])sx(id,{b:[me('Put it on me as a reminder','',{tip:t})]});
+sx('goodberry',{b:[{label:'Eat a berry: +1 HP',fn:ch=>{heal(ch,1);toast('Goodberry: +1 HP.')}}]});
+sx('mass-heal',{b:[{label:'Heal me to full (from the 700 HP)',fn:ch=>{heal(ch,Math.max(0,mx(ch)-ch.hp));toast('Mass Heal: you’re at full HP.')}}]});
+sx('lesser-restoration',{b:[{label:'End blinded, deafened, paralyzed or poisoned on me',fn:ch=>{ch.conds=ch.conds.filter(c=>!['blinded','deafened','paralyzed','poisoned'].includes(c));save();toast('Lesser Restoration: done.')}}]});
+sx('greater-restoration',{b:[{label:'Remove one exhaustion level from me',fn:ch=>{ch.exh=Math.max(0,(+ch.exh||0)-1);save();toast('Greater Restoration: one exhaustion level removed.')}},{label:'End charmed or petrified on me',fn:ch=>{ch.conds=ch.conds.filter(c=>!['charmed','petrified'].includes(c));save()}}]});
+sx('spare-the-dying',{b:[{label:'I’m the one at 0 HP: I’m stable',fn:ch=>{ch.death={s:3,f:0};save();toast('Stable at 0 HP.')}}]});
+for(const id of['counterspell','dispel-magic'])sx(id,{b:[{label:'Ability check for a higher-level spell (DC 10 + its level)',fn:ch=>{const r=spellRules(ch);const ab=r?r.c.ab:'int';const extra=ch.cls==='Wizard'&&ch.sub==='abjuration'&&ch.level>=10?pPB(ch):0;rollD20(`${BY[id].n}: ${ABFULL[ab]} check${extra?' + Improved Abjuration':''}`,mod(derive(ch).ab[ab])+extra,{kinds:checkKinds(ab)})}}]});
 
 /* ---------- screens and wiring ---------- */
 function show(view){
